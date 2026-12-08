@@ -46,6 +46,9 @@ body{background:#bfc7d9;font-family:var(--font);color:var(--ink)}
 .legend:empty{display:none}
 .trend{margin-top:6px}.trend:empty{display:none}.trend svg{display:block}.trend .mlab text{fill:var(--muted);font-size:9px;font-family:var(--font)}
 .trend .lbl{margin:6px 0 2px}
+.trend rect.hit{cursor:pointer;outline:none}.trend rect.hit:focus-visible{stroke:var(--line);stroke-width:1.5}
+.trend rect.bar.hov{stroke:#fff;stroke-width:1.5;opacity:.85}
+.trend-read{font-size:12px;line-height:1.35;min-height:32px;margin-top:4px;color:var(--muted)}.trend-read b{color:var(--ink)}
 ul.vis{margin:4px 0 6px 16px;padding:0;max-height:none}ul.vis li{margin-bottom:4px;font-size:12px}
 .lg{display:flex;align-items:center;gap:6px}
 .markers-row{display:flex;align-items:center;gap:7px;margin-top:8px;font-size:12px;cursor:pointer}
@@ -242,6 +245,14 @@ const DATA={"d0":"2026-01-01","agencies":["DFM","DLNR","DOT"],"crews":["Day","Ni
   $("f-month").addEventListener("change", e => { state.month = +e.target.value; draw(); });
   $("f-week").addEventListener("change", e => { state.week = +e.target.value; draw(); });
   $("f-markers").addEventListener("change", e => { state.markers = e.target.checked; draw(); });
+  const trendEl = $("trend");
+  const showRead = e => { const m = e.target.getAttribute && e.target.getAttribute("data-m"); if (m && trendData) { $("trend-read").innerHTML = readout(+m); trendEl.querySelectorAll('rect.bar').forEach(r => r.classList.toggle("hov", r.getAttribute("data-m") === m)); } };
+  trendEl.addEventListener("mouseover", showRead);
+  trendEl.addEventListener("focusin", showRead);
+  trendEl.addEventListener("mouseleave", () => { trendEl.querySelectorAll('rect.bar.hov').forEach(r => r.classList.remove("hov")); if (trendData) $("trend-read").innerHTML = state.mode === "month" && state.month in trendData.T ? readout(state.month) : 'Hover over or select a bar to see that month\'s totals.'; });
+  const pickMonth = e => { const m = e.target.getAttribute && e.target.getAttribute("data-m"); if (!m) return; state.mode = "month"; state.month = +m; $("f-mode").value = "month"; $("f-month").value = m; draw(); const r = trendEl.querySelector('rect.hit[data-m="' + m + '"]'); if (r) r.focus(); };
+  trendEl.addEventListener("click", pickMonth);
+  trendEl.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pickMonth(e); } });
 
   const tog = $("about-toggle"), body = $("about-body");
   const setAbout = open => { tog.setAttribute("aria-expanded", String(open)); body.hidden = !open; };
@@ -436,23 +447,32 @@ const DATA={"d0":"2026-01-01","agencies":["DFM","DLNR","DOT"],"crews":["Day","Ni
       '<br>' + esc(periodLabel());
   }
 
+  let trendData = null;
+  const readout = m => {
+    const d = trendData, crew = state.crew === "all" ? "" : (state.crew === "1" ? " (day crew)" : " (night crew)");
+    return '<b>' + MONF[m % 100] + ' ' + Math.floor(m / 100) + crew + ':</b> ' + t2(d.T[m]) + ' tons · ' + d.C[m] + ' citations (' + d.S[m] + ' SPO, ' + d.P2[m] + ' SNO)';
+  };
   // monthly trend of tons and citations (follows the crew filter; the selected month is outlined)
   function trendSvg() {
     const ms = months.filter(m => LOGS.some(l => monthKey(l[0]) === m));
     if (!ms.length) return "";
-    const T = {}, C = {};
-    ms.forEach(m => { T[m] = 0; C[m] = 0; });
-    LOGS.forEach(l => { if (!crewOk(l[1])) return; const m = monthKey(l[0]); if (m in T) { T[m] += l[3]; C[m] += l[4] + l[5]; } });
+    const T = {}, C = {}, S = {}, P2 = {};
+    ms.forEach(m => { T[m] = 0; C[m] = 0; S[m] = 0; P2[m] = 0; });
+    LOGS.forEach(l => { if (!crewOk(l[1])) return; const m = monthKey(l[0]); if (m in T) { T[m] += l[3]; C[m] += l[4] + l[5]; S[m] += l[5]; P2[m] += l[4]; } });
     const W = 226, H = 42, bw = W / ms.length;
     const maxT = Math.max(...ms.map(m => T[m]), 1), maxC = Math.max(...ms.map(m => C[m]), 1);
     const sel = m => state.mode === "month" && state.month === m;
     const bars = (V, mx, col) => ms.map((m, i) => {
       const h = Math.max(1, (V[m] / mx) * (H - 4));
-      return '<rect x="' + (i * bw + 1.5).toFixed(1) + '" y="' + (H - h).toFixed(1) + '" width="' + (bw - 3).toFixed(1) + '" height="' + h.toFixed(1) + '" fill="' + col + '"' +
-        (sel(m) ? ' stroke="#fff" stroke-width="1.5"' : '') + '><title>' + MONF[m % 100] + ': ' + (col === ROUTECOLOR ? t2(V[m]) + ' t' : V[m] + ' citations') + '</title></rect>';
+      return '<rect class="bar" data-m="' + m + '" x="' + (i * bw + 1.5).toFixed(1) + '" y="' + (H - h).toFixed(1) + '" width="' + (bw - 3).toFixed(1) + '" height="' + h.toFixed(1) + '" fill="' + col + '"' +
+        (sel(m) ? ' stroke="#fff" stroke-width="1.5"' : '') + '></rect>' +
+        '<rect class="hit" data-m="' + m + '" x="' + (i * bw).toFixed(1) + '" y="0" width="' + bw.toFixed(1) + '" height="' + H + '" fill="transparent" tabindex="0" role="button" aria-label="' + MONF[m % 100] + ': ' + t2(T[m]) + ' tons, ' + C[m] + ' citations. Select to show this month."></rect>';
     }).join("");
     const labels = ms.map((m, i) => '<text x="' + (i * bw + bw / 2).toFixed(1) + '" y="10" text-anchor="middle">' + MON[m % 100][0] + '</text>').join("");
-    return '<span class="lbl">Tons by month (max ' + t2(maxT) + ')</span><svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Tons collected by month">' + bars(T, maxT, ROUTECOLOR) + '</svg>' +
+    trendData = { T, C, S, P2 };
+    const cur = state.mode === "month" && state.month in T ? state.month : null;
+    return '<div class="trend-read" id="trend-read">' + (cur != null ? readout(cur) : 'Hover over or select a bar to see that month\'s totals.') + '</div>' +
+      '<span class="lbl">Tons by month (max ' + t2(maxT) + ')</span><svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Tons collected by month">' + bars(T, maxT, ROUTECOLOR) + '</svg>' +
       '<span class="lbl">Citations by month (max ' + maxC + ')</span><svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Citations by month">' + bars(C, maxC, "#e9c46a") + '</svg>' +
       '<svg viewBox="0 0 ' + W + ' 12" width="100%" aria-hidden="true" class="mlab">' + labels + '</svg>';
   }
